@@ -19,13 +19,14 @@ const restore = values => fieldElements.forEach((e,i)=>{e.value=values[i].value;
 const baseCards = [...form.querySelectorAll('[data-image-card]')];
 baseCards.forEach(card=>{card.dataset.baseKey=card.querySelector('input[type=file]').id;});
 const riskTypes = ['场地视频/照片','租赁合同','在租设备使用证明','工作证明','身份证','企业营业执照','委托授权书'];
-const extraTypes = ['租金收据','其他补充资料'];
+const extraTypes = ['租金收据','用户沟通记录','商家沟通记录','其他补充资料'];
 const createRow = (type,source='other') => ({id:uid(),type,source,note:'',time:'',files:[],returned:false,reason:'',returnSnapshot:''});
 function createOrder(kind,id) {
   return {id,kind,rows:[...riskTypes.filter(t=>kind==='企业'||t!=='企业营业执照').map(t=>createRow(t,'risk')),createRow('售前告知书','shipping')],fields:clone(initialFields),baseFiles:{},savedDraft:null,basicSaved:false,stage:'risk',reports:[],messages:[],history:[]};
 }
 const orders={企业:createOrder('企业','O26110216586671626218'),个人:createOrder('个人','O26110216418281226275')};
 let owner='企业',draft=[],draftBase={},baseline='',focusBefore=null,actionKind=null,saving=false,draftLoaded=false,draftConfirmKind=null,draftConfirmLeave=false,draftConfirmFocus=null;
+let activeInfoTab='basic';
 const fileBlobs=new Map();
 let database=null;
 function openDatabase(){return new Promise((resolve,reject)=>{const request=indexedDB.open('enterprise-information-prototype',1);request.onupgradeneeded=()=>request.result.createObjectStore('state');request.onsuccess=()=>resolve(request.result);request.onerror=()=>reject(request.error);});}
@@ -44,8 +45,13 @@ const riskRows=rows=>rows.filter(r=>r.source==='risk');
 const riskReady=rows=>riskRows(rows).length>0&&riskRows(rows).every(readyRow);
 const shippingReady=rows=>rows.some(r=>r.source==='shipping'&&r.files.length>0);
 const signature=()=>JSON.stringify({rows:draft,fields:capture(),base:draftBase});
-const dirty=()=>signature()!==baseline;
-function update(){const changed=dirty(),cached=order().savedDraft;$('#dirtyHint').classList.toggle('hidden',!changed&&!draftLoaded);$('#dirtyHint').classList.toggle('draft-saved',!changed&&draftLoaded);$('#dirtyHint').textContent=changed?'信息已修改，保存后生效':draftLoaded?'草稿未生效，点击【保存】提交':'';$('#draftBanner').classList.toggle('hidden',!cached||!draftLoaded||materialsLocked());$('#draftBannerText').textContent='当前为草稿，保存后生效。编辑线上信息请先删除草稿。';$('#draftTimestamp').classList.toggle('hidden',!draftLoaded||!cached);$('#draftTimestamp').textContent=draftLoaded&&cached?`草稿 ${cached.time.slice(0,16)}`:'';}
+const basicDirty=()=>{const old=JSON.parse(baseline||'{}');return JSON.stringify({fields:capture(),base:draftBase})!==JSON.stringify({fields:old.fields,base:old.base});};
+const materialsDirty=()=>JSON.stringify(draft)!==JSON.stringify(JSON.parse(baseline||'{}').rows);
+const dirty=()=>activeInfoTab==='basic'?basicDirty():materialsDirty();
+const anyDirty=()=>basicDirty()||materialsDirty();
+const canDraftHere=()=>activeInfoTab==='basic'&&canUseDraft();
+function resetBaseline(part){const old=JSON.parse(baseline||signature());if(part==='basic'){old.fields=capture();old.base=clone(draftBase);}else old.rows=clone(draft);baseline=JSON.stringify(old);}
+function update(){const changed=dirty(),cached=order().savedDraft,showDraft=activeInfoTab==='basic'&&draftLoaded;$('#dirtyHint').classList.toggle('hidden',!changed&&!showDraft);$('#dirtyHint').classList.toggle('draft-saved',!changed&&showDraft);$('#dirtyHint').textContent=changed?'信息已修改，保存后生效':showDraft?'草稿未生效，点击【保存】提交':'';$('#draftBanner').classList.toggle('hidden',!cached||!showDraft||materialsLocked());$('#draftBannerText').textContent='当前为草稿，保存后生效。编辑线上信息请先删除草稿。';$('#draftTimestamp').classList.toggle('hidden',!showDraft||!cached);$('#draftTimestamp').textContent=showDraft&&cached?`草稿 ${cached.time.slice(0,16)}`:'';}
 function toast(text){const t=$('#toast');t.textContent=text;t.classList.toggle('draft-restored',text==='已恢复草稿');t.classList.remove('hidden');clearTimeout(toast.timer);toast.timer=setTimeout(()=>t.classList.add('hidden'),text==='已恢复草稿'?1800:3200);}
 function log(text){order().history.unshift({time:now(),text});}
 $('#toast').setAttribute('role','status');$('#dirtyHint').setAttribute('aria-live','polite');
@@ -67,8 +73,8 @@ launcher.innerHTML=`<div class="launcher-title">订单资料维护 <small>交互
 document.body.prepend(launcher);
 const reportHistory=document.createElement('div');reportHistory.id='reportHistory';$('#roleActions').after(reportHistory);
 const shade=document.createElement('div');shade.className='info-shade';document.body.insertBefore(shade,$('.app-shell'));
-const headerNav=document.createElement('div');headerNav.className='header-nav';headerNav.innerHTML='<button type="button" id="jumpBasic">基本信息</button><button type="button" id="jumpSupplement">补充资料</button>';
-$('.page-header').insertBefore(headerNav,$('#closeButton'));
+const headerNav=document.createElement('div');headerNav.className='information-tabs';headerNav.setAttribute('role','tablist');headerNav.innerHTML='<button type="button" id="jumpBasic" role="tab" aria-controls="enterpriseForm">企业信息</button><button type="button" id="jumpSupplement" role="tab" aria-controls="enterpriseForm">补充资料</button>';
+$('.page-header').after(headerNav);
 const draftTimestamp=document.createElement('span');draftTimestamp.id='draftTimestamp';draftTimestamp.className='draft-timestamp hidden';$('.page-header h1').after(draftTimestamp);
 const draftBanner=document.createElement('div');draftBanner.id='draftBanner';draftBanner.className='draft-banner hidden';draftBanner.innerHTML='<span id="draftBannerText"></span><button type="button" class="secondary-btn" id="dropDraft">删除草稿</button>';form.prepend(draftBanner);
 const draftConfirm=document.createElement('div');draftConfirm.id='draftConfirm';draftConfirm.className='modal-backdrop hidden';draftConfirm.innerHTML='<div class="confirm-modal" role="alertdialog" aria-modal="true" aria-labelledby="draftConfirmTitle"><h2 id="draftConfirmTitle"></h2><p id="draftConfirmMessage"></p><div><button type="button" class="secondary-btn" id="draftConfirmCancel">取消</button><button type="button" class="primary-btn" id="draftConfirmAccept">确认</button></div></div>';document.body.append(draftConfirm);
@@ -78,12 +84,12 @@ function applyViewPermissions(){
   $('#addType').disabled=materialsLocked();$('#addType').closest('.type-picker').classList.toggle('hidden',materialsLocked());
   $('#orderSync').classList.toggle('hidden',materialsLocked());$('#syncOrderNumber').disabled=materialsLocked();$('#confirmOrderSync').disabled=materialsLocked()||!$('#syncOrderNumber').value;
   $('#specialCustomerMaterials').disabled=materialsLocked();$('#specialCustomerMaterials').classList.toggle('hidden',materialsLocked());
-  draftButton.disabled=!canUseDraft();draftButton.classList.toggle('hidden',!canUseDraft());saveAndLeave.classList.toggle('hidden',!canUseDraft());
-  actions.querySelector('[type=submit]').disabled=materialsLocked();actions.querySelector('[type=submit]').classList.toggle('hidden',materialsLocked());$('#cancelButton').textContent=materialsLocked()?'关闭':'取消';
+  draftButton.disabled=!canDraftHere();draftButton.classList.toggle('hidden',!canDraftHere());saveAndLeave.classList.toggle('hidden',!canDraftHere());
+  const saveLocked=activeInfoTab==='basic'?basicLocked():materialsLocked();actions.querySelector('[type=submit]').disabled=saveLocked;actions.querySelector('[type=submit]').classList.toggle('hidden',saveLocked);actions.classList.toggle('view-only-actions',saveLocked);$('#cancelButton').textContent='取消';
   panel.classList.toggle('read-only',materialsLocked());panel.classList.toggle('basic-read-only',basicLocked());
   renderBase();render();update();
 }
-function loadDraft(){const cached=order().savedDraft;if(!cached||!canUseDraft())return;draft=clone(cached.rows);draftBase=clone(cached.baseFiles);restore(cached.fields);mergeReturnRequirements();draftLoaded=true;baseline=signature();applyViewPermissions();}
+function loadDraft(){const cached=order().savedDraft;if(!cached||!canUseDraft())return;draftBase=clone(cached.baseFiles);restore(cached.fields);draftLoaded=true;resetBaseline('basic');applyViewPermissions();}
 function showDraftConfirm(kind,leave=false){
   if(saving||!canUseDraft())return;
   draftConfirmKind=kind;draftConfirmLeave=leave;draftConfirmFocus=document.activeElement;
@@ -166,13 +172,13 @@ function renderRequirements(){
 function render(){const optionalTypes=[...new Set([...extraTypes,...riskTypes.filter(t=>!draft.some(r=>r.source==='risk'&&r.type===t))])].filter(t=>owner==='企业'||t!=='企业营业执照');$('#addType').innerHTML='<option value="">＋ 添加其他资料</option>'+optionalTypes.map(t=>`<option>${esc(t)}</option>`).join('');const scroll=form.scrollTop;renderSummary();renderRequirements();for(const g of materialGroups){const rows=draft.filter(r=>r.source===g.source);$('#'+g.source+'Rows').innerHTML=rows.map(r=>`<tr data-row="${r.id}" data-source="${r.source}" data-type="${esc(r.type)}"><td><strong>${esc(r.type)}</strong><div class="row-labels"><span class="row-status ${rowStatusClass(r)}">${rowStatus(r)}</span></div></td><td><textarea data-key="note" maxlength="300" placeholder="请输入说明" aria-label="${esc(r.type)}说明" ${materialsLocked()?'disabled':''}>${esc(r.note)}</textarea><small class="counter">${r.note.length}/300</small></td><td><span class="upload-time">${esc(r.time||'—')}</span></td><td>${r.returned?`<button type="button" class="return-hint" data-show-requirements>修改要求：${esc(r.reason)}</button>`:''}<div class="file-list">${r.files.map(fileTile).join('')}${materialsLocked()?'':uploadTile(r.type,r.returned)}</div><p class="row-error" role="alert"></p></td>${g.source==='other'?`<td>${materialsLocked()?'—':'<button type="button" class="remove-row">移除</button>'}</td>`:''}</tr>`).join('');if(g.source==='other'){$('#otherTable').classList.toggle('hidden',!rows.length);$('#otherEmpty').classList.toggle('hidden',!!rows.length);}}form.scrollTop=scroll;}
 supplement.addEventListener('click',e=>{if(e.target.closest('[data-show-requirements]')){form.scrollTop+=requirementsPanel.getBoundingClientRect().top-form.getBoundingClientRect().top-16;requirementsPanel.focus({preventScroll:true});}});
 function renderBase(){baseCards.forEach(card=>{const f=draftBase[card.dataset.baseKey];card.classList.toggle('is-empty',!f);card.querySelector('.base-thumbnail')?.remove();if(f){const img=document.createElement('img');img.className='base-thumbnail';img.src=f.data;img.alt=f.name;card.prepend(img);}card.querySelector('[data-image-delete]').disabled=basicLocked();card.querySelector('input[type=file]').disabled=basicLocked();card.querySelector('[data-preview]').disabled=!f;});}
-function jump(target){if(target==='basic'){form.scrollTo({top:0});}else{const element=target==='notice'?$('#supplementBody tr[data-type="售前告知书"]'):supplement;form.scrollTop+=element.getBoundingClientRect().top-form.getBoundingClientRect().top-16;}}
+function jump(target){if(saving)return;activeInfoTab=target==='basic'?'basic':'supplement';sections.forEach((s,i)=>s.classList.toggle('hidden',s===supplement?activeInfoTab!=='supplement':activeInfoTab!=='basic'||(owner==='个人'&&(i===2||i===3))));$('#jumpBasic').textContent=owner+'信息';$('#jumpBasic').setAttribute('aria-selected',String(activeInfoTab==='basic'));$('#jumpSupplement').setAttribute('aria-selected',String(activeInfoTab==='supplement'));applyViewPermissions();form.scrollTop=0;if(target==='notice'){const el=$('#supplementBody tr[data-type="售前告知书"]');if(el)form.scrollTop+=el.getBoundingClientRect().top-form.getBoundingClientRect().top-16;}}
 function mergeReturnRequirements(){if(order().riskRequirementTypes)draft=reconcileRiskRows(draft,order().riskRequirementTypes,order().rows);for(const current of riskRows(order().rows)){let r=draft.find(x=>x.id===current.id||x.type===current.type);if(!r){draft.push(clone(current));continue;}r.source='risk';if(current.returned){if(current.revisionClearsFiles&&r.returnBatchId!==current.returnBatchId){r.files=[];r.time='';}r.revisionClearsFiles=current.revisionClearsFiles;r.returned=true;r.reason=current.reason;r.returnSnapshot=current.returnSnapshot;r.returnBatchId=current.returnBatchId;r.returnTime=current.returnTime;}}}
 function markMaterialForRevision(r,reason,batchId,time){r.returnSnapshot=JSON.stringify(r.files.map(f=>({id:f.id})));r.files=[];r.time='';r.revisionClearsFiles=true;r.returned=true;r.reason=reason;r.returnBatchId=batchId;r.returnTime=time;}
 function hasReturnUpload(r){const oldIds=JSON.parse(r.returnSnapshot||'[]').map(f=>f.id);return r.files.some(f=>!oldIds.includes(f.id));}
-function displaySavedInformation(){const o=order();draftLoaded=false;draft=clone(o.rows);draftBase=clone(o.baseFiles);restore(o.fields);baseline=signature();renderBase();render();update();jump('basic');}
+function displaySavedInformation(){const o=order();draftLoaded=false;draftBase=clone(o.baseFiles);restore(o.fields);resetBaseline('basic');renderBase();render();update();jump('basic');}
 function openInfo(target='basic'){
-  const o=order();draftLoaded=false;draft=clone(o.rows);draftBase=clone(o.baseFiles);restore(o.fields);
+  const o=order();activeInfoTab=target==='basic'?'basic':'supplement';draftLoaded=false;draft=clone(o.rows);draftBase=clone(o.baseFiles);restore(o.fields);baseline=signature();
   refreshSyncOrders();
   $('.page-header h1').textContent=owner+'信息';panel.setAttribute('aria-label',owner+'信息');
   sections.forEach(s=>s.classList.remove('hidden'));if(owner==='个人'){sections[2].classList.add('hidden');sections[3].classList.add('hidden');}
@@ -180,9 +186,9 @@ function openInfo(target='basic'){
   if(o.savedDraft&&canUseDraft())loadDraft();else{baseline=signature();applyViewPermissions();}document.body.classList.add('info-open');launcher.inert=true;$('#closeButton').focus({preventScroll:true});jump(target);
 }
 function closeInfo(){draftLoaded=false;panel.inert=false;document.body.classList.remove('info-open');launcher.inert=false;$('#discardModal').classList.add('hidden');draftConfirm.classList.add('hidden');$('#openInfo').focus({preventScroll:true});}
-function requestClose(){if(saving)return;if(dirty()&&!materialsLocked()){const allowDraft=canUseDraft();leaveMessage.textContent=allowDraft?'离开前是否将当前内容存为草稿？':'存在未提交的修改，确认放弃并关闭？';saveAndLeave.classList.toggle('hidden',!allowDraft);$('#discardChanges').textContent=allowDraft?'不保存离开':'放弃修改';$('#discardChanges').className=allowDraft?'secondary-btn':'primary-btn';$('#discardModal').classList.remove('hidden');panel.inert=true;$('#continueEdit').focus();}else closeInfo();}
+function requestClose(){if(saving)return;if(anyDirty()&&!materialsLocked()){const allowDraft=canDraftHere()&&!materialsDirty();leaveMessage.textContent=allowDraft?'离开前是否将当前信息存为草稿？':'存在未提交的修改，确认放弃并关闭？';saveAndLeave.classList.toggle('hidden',!allowDraft);$('#discardChanges').textContent=allowDraft?'不保存离开':'放弃修改';$('#discardChanges').className=allowDraft?'secondary-btn':'primary-btn';$('#discardModal').classList.remove('hidden');panel.inert=true;$('#continueEdit').focus();}else closeInfo();}
 $('#closeButton').onclick=requestClose;$('#cancelButton').onclick=requestClose;
-$('#continueEdit').onclick=()=>{if(saving)return;$('#discardModal').classList.add('hidden');panel.inert=false;$('#cancelButton').focus();};$('#discardChanges').onclick=()=>{if(!saving)closeInfo();};saveAndLeave.onclick=()=>saveDraft(true);
+$('#continueEdit').onclick=()=>{if(saving)return;$('#discardModal').classList.add('hidden');panel.inert=false;(actions.classList.contains('view-only-actions')?$('#closeButton'):$('#cancelButton')).focus();};$('#discardChanges').onclick=()=>{if(!saving)closeInfo();};saveAndLeave.onclick=()=>saveDraft(true);
 $('#openInfo').onclick=()=>openInfo();$('#openQuick').onclick=()=>openInfo('supplement');$('#openNotice').onclick=()=>openInfo('notice');
 $('#jumpBasic').onclick=()=>jump('basic');$('#jumpSupplement').onclick=()=>jump('supplement');
 $('#owner').onchange=e=>{owner=e.target.value;$('#flowFeedback').textContent='';renderDashboard();};
@@ -207,38 +213,40 @@ $('#supplementBody').onchange=e=>{if(e.target.type==='file')upload(e.target.clos
 $('#supplementBody').ondragover=e=>{if(e.target.closest('[data-row]'))e.preventDefault();};
 $('#supplementBody').ondrop=e=>{const row=e.target.closest('[data-row]');if(row){e.preventDefault();upload(row,e.dataTransfer.files);}};
 $('#supplementBody').onclick=e=>{const row=e.target.closest('[data-row]'),button=e.target.closest('button');if(!row||!button)return;const r=draft.find(r=>r.id===row.dataset.row);if(button.hasAttribute('data-preview-file')){preview(r.files[Number(button.dataset.previewFile)]);return;}if(materialsLocked())return;if(button.classList.contains('remove-row')){if(r.source!=='other')return;draft=draft.filter(x=>x.id!==r.id);filesChanged(r);}else if(button.hasAttribute('data-delete-file')){r.files.splice(Number(button.dataset.deleteFile),1);filesChanged(r);}};
-function syncBasicFile(key,file){const type=key==='license'?'企业营业执照':'身份证';const r=draft.find(r=>r.type===type);if(!r)return;r.files=r.files.filter(f=>f.baseKey!==key);if(file)r.files.push({...file,baseKey:key});filesChanged(r);}
+function syncBasicFile(key,file){/* 基本附件在信息页正式保存时同步，草稿不影响补充资料。 */}
+function syncSavedBase(rows,key,file){const type=key==='license'?'企业营业执照':'身份证',r=rows.find(r=>r.type===type);if(!r)return;r.files=r.files.filter(f=>f.baseKey!==key);if(file)r.files.push({...file,baseKey:key});r.time=r.files.length?now():'';}
 baseCards.forEach(card=>{const key=card.dataset.baseKey;card.querySelector('input[type=file]').onchange=e=>{const file=e.target.files[0];if(!file||basicLocked())return;if(!/^image\//.test(file.type)){toast('请选择图片文件');return;}draftBase[key]=readFile(file);syncBasicFile(key,draftBase[key]);renderBase();update();};card.querySelector('[data-image-delete]').onclick=()=>{if(basicLocked())return;delete draftBase[key];syncBasicFile(key,null);renderBase();update();};card.querySelector('[data-preview]').onclick=()=>{if(draftBase[key])preview(draftBase[key]);};});
 form.querySelector('.verify-field .text-button').onclick=()=>toast('验证码已发送（演示）');
 function setSaving(value){
   saving=value;panel.setAttribute('aria-busy',String(value));
   if(value){const active=document.activeElement;if(active?.matches('#saveDraft,button[form=enterpriseForm],#saveDraftAndLeave,#draftConfirmAccept')){setSaving.button=active;setSaving.label=active.textContent;active.textContent=draftConfirmKind==='drop'&&!draftConfirm.classList.contains('hidden')?'删除中…':'保存中…';}}
   else if(setSaving.button){setSaving.button.textContent=setSaving.label;setSaving.button=null;}
-  panel.inert=value||!$('#discardModal').classList.contains('hidden')||!draftConfirm.classList.contains('hidden');draftButton.disabled=value||!canUseDraft();actions.querySelector('[type=submit]').disabled=value||materialsLocked();for(const button of document.querySelectorAll('#discardModal button,#draftConfirm button'))button.disabled=value;
+  panel.inert=value||!$('#discardModal').classList.contains('hidden')||!draftConfirm.classList.contains('hidden');draftButton.disabled=value||!canDraftHere();actions.querySelector('[type=submit]').disabled=value||(activeInfoTab==='basic'?basicLocked():materialsLocked());for(const button of document.querySelectorAll('#discardModal button,#draftConfirm button'))button.disabled=value;
 }
 async function saveDraft(leave=false){
-  if(!canUseDraft()||saving)return false;
+  if(!canDraftHere()||saving)return false;
   const o=order();
   if(!dirty()&&(draftLoaded||!o.savedDraft)){toast(draftLoaded?'草稿无新修改':'暂无修改，无需保存草稿');if(leave)closeInfo();return true;}
   const previous=clone(o.savedDraft);setSaving(true);
-  o.savedDraft={rows:clone(draft),fields:capture(),baseFiles:clone(draftBase),time:now()};
+  o.savedDraft={rows:[],fields:capture(),baseFiles:clone(draftBase),time:now()};
   try{await persistOrders();loadDraft();renderDashboard();toast('草稿已保存');if(leave)closeInfo();return true;}
   catch{o.savedDraft=previous;toast(previous?'草稿保存失败，原草稿已保留，请重试':'草稿保存失败，修改内容已保留，请重试');return false;}
   finally{setSaving(false);}
 }
 draftButton.onclick=()=>saveDraft();
 async function saveOfficial(){
-  if(materialsLocked()||saving)return false;
+  if((activeInfoTab==='basic'?basicLocked():materialsLocked())||saving)return false;
   const o=order();
-  if(!dirty()&&!draftLoaded&&o.basicSaved){toast('暂无修改，无需保存');return true;}
+  if(!dirty()&&(activeInfoTab==='supplement'||(!draftLoaded&&o.basicSaved))){toast('暂无修改，无需保存');return true;}
   const previous=clone(o),previousDraft=clone(draft),wasReady=riskReady(o.rows);setSaving(true);
-  const time=now();for(const r of draft){const old=o.rows.find(x=>x.id===r.id);if(r.files.length&&JSON.stringify(old?.files)!==JSON.stringify(r.files))r.time=time;if(!r.files.length)r.time='';if(r.returned&&hasReturnUpload(r))r.returned=false;}
-  o.rows=clone(draft);if(!basicLocked()){o.fields=capture();o.baseFiles=clone(draftBase);o.basicSaved=true;}if(draftLoaded)o.savedDraft=null;
-  const changed=JSON.stringify(previous.rows)!==JSON.stringify(o.rows)||JSON.stringify(previous.fields)!==JSON.stringify(o.fields)||!previous.basicSaved;
-  if(changed)log('销售保存基本信息及补充资料');
+  const time=now();if(activeInfoTab==='supplement'){for(const r of draft){const old=o.rows.find(x=>x.id===r.id);if(r.files.length&&JSON.stringify(old?.files)!==JSON.stringify(r.files))r.time=time;if(!r.files.length)r.time='';if(r.returned&&hasReturnUpload(r))r.returned=false;}o.rows=clone(draft);}else{o.fields=capture();o.baseFiles=clone(draftBase);o.basicSaved=true;if(draftLoaded)o.savedDraft=null;}
+  const oldBaseline=baseline;
+  if(activeInfoTab==='basic'){const snapshot=JSON.parse(baseline);for(const key of new Set([...Object.keys(previous.baseFiles),...Object.keys(draftBase)])){if(JSON.stringify(previous.baseFiles[key])===JSON.stringify(draftBase[key]))continue;syncSavedBase(o.rows,key,draftBase[key]);syncSavedBase(draft,key,draftBase[key]);syncSavedBase(snapshot.rows,key,draftBase[key]);}baseline=JSON.stringify(snapshot);}
+  const changed=JSON.stringify(previous.rows)!==JSON.stringify(o.rows)||JSON.stringify(previous.fields)!==JSON.stringify(o.fields)||(activeInfoTab==='basic'&&!previous.basicSaved);
+  if(changed)log(activeInfoTab==='basic'?'保存基本信息':'保存补充资料');
   if(!wasReady&&riskReady(o.rows)){o.messages.unshift({kind:'资料通知',time,text:`提示：订单 ${o.id} 客户已完成补充资料，请及时审核`});log('风控资料齐备，已发送群通知');}
-  try{await persistOrders();draftLoaded=false;render();baseline=signature();update();renderDashboard();toast('保存成功');return true;}
-  catch{orders[owner]=previous;draft=previousDraft;render();update();toast('保存失败，修改内容已保留，请重试');return false;}
+  try{await persistOrders();if(activeInfoTab==='basic')draftLoaded=false;render();resetBaseline(activeInfoTab);update();renderDashboard();toast('保存成功');return true;}
+  catch{orders[owner]=previous;draft=previousDraft;baseline=oldBaseline;render();update();toast('保存失败，修改内容已保留，请重试');return false;}
   finally{setSaving(false);}
 }
 form.onsubmit=e=>{e.preventDefault();saveOfficial();};
@@ -345,5 +353,5 @@ $('#actionConfirm').onclick=()=>{if(actionKind==='return'){confirmRiskAction();r
   closeAction();$('#flowFeedback').textContent='';renderDashboard();persistBackground();toast('操作成功');};
 
 document.addEventListener('keydown',e=>{const scopes=[$('#previewModal'),$('#discardModal'),draftConfirm,actionModal];const popup=scopes.find(x=>!x.classList.contains('hidden'));if(e.key==='Escape'){if(popup===$('#previewModal'))$('[data-close]').click();else if(popup===$('#discardModal'))$('#continueEdit').click();else if(popup===draftConfirm)$('#draftConfirmCancel').click();else if(popup===actionModal)closeAction();else if(document.body.classList.contains('info-open'))requestClose();}if(e.key==='Tab'){const scope=popup||(document.body.classList.contains('info-open')?panel:null);if(!scope)return;const els=[...scope.querySelectorAll('button,input,select,textarea,a[href]')].filter(x=>!x.disabled&&x.getClientRects().length);if(!els.length)return;if(e.shiftKey&&document.activeElement===els[0]){e.preventDefault();els.at(-1).focus();}else if(!e.shiftKey&&document.activeElement===els.at(-1)){e.preventDefault();els[0].focus();}}});
-window.addEventListener('beforeunload',e=>{if(document.body.classList.contains('info-open')&&dirty()){e.preventDefault();e.returnValue='';}});
+window.addEventListener('beforeunload',e=>{if(document.body.classList.contains('info-open')&&anyDirty()){e.preventDefault();e.returnValue='';}});
 loadOrders().catch(()=>toast('本地存储不可用，请使用支持本地存储的浏览器')).finally(()=>{renderDashboard();openInfo();});
